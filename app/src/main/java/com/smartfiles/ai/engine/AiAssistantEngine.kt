@@ -109,7 +109,7 @@ class AiAssistantEngine(
             "in", "on", "of", "from", "photos", "photo", "videos", "video", "music",
             "documents", "document", "please", "open", "get"
         )
-        val keywords = q.split(Regex("\s+")).filter { it.length >= 2 && it !in stopWords }
+        val keywords = q.split(Regex("\\s+")).filter { it.length >= 2 && it !in stopWords }
 
         // Check OCR index first
         val indexedMatches = dao.getAllIndexedFiles().filter { entry ->
