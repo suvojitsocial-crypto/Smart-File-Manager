@@ -147,7 +147,7 @@ class AiAssistantEngine(
         } else {
             AiChatMessage(
                 isUser = false,
-                text = "I couldn't find matching files for "$prompt". Try saying "Find my PDF documents", "Run Smart Sort", or a person's name from the People AI tab."
+                text = "I couldn't find matching files for '$prompt'. Try saying 'Find my PDF documents', 'Run Smart Sort', or a person's name from the People AI tab."
             )
         }
     }
