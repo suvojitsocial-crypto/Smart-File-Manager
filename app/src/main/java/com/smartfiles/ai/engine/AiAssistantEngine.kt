@@ -224,15 +224,11 @@ class AiAssistantEngine(
             q.contains("hello") || q.contains("hi") || q.contains("hey") || q.contains("নমস্কার") || q.contains("হ্যালো") ->
                 "Hello! I'm your SmartFiles AI Assistant. I can search files by voice or text, find similar photos if you upload one, suggest storage cleanups, or organize folders. What would you like to do?"
             q.contains("how") || q.contains("help") || q.contains("tip") || q.contains("কীভাবে") ->
-                "Here's what I can help with:
-• Tap the Upload icon to find visually similar photos or files
-• Say 'Find large files' for storage cleanup advice
-• Say 'Run Smart Sort' to organize your selected folder
-• Add a free Gemini API key in AI Settings (⚙) for full live chat answers!"
+                "Here's what I can help with:\n• Tap the Upload icon to find visually similar photos or files\n• Say 'Find large files' for storage cleanup advice\n• Say 'Run Smart Sort' to organize your selected folder\n• Add a free Gemini API key in AI Settings for full live chat answers!"
             localMatches.isNotEmpty() ->
                 "I found ${localMatches.size} file(s) related to your message:"
             else ->
-                "I didn't find local files matching "$prompt". Tip: Tap the ⚙ icon above to add a Gemini API key for open-ended AI chat & suggestions, or try uploading a photo to find similar files!"
+                "I didn't find local files matching \"$prompt\". Tip: Tap the Settings icon above to add a Gemini API key for open-ended AI chat & suggestions, or try uploading a photo to find similar files!"
         }
 
         return AiChatMessage(
@@ -244,7 +240,7 @@ class AiAssistantEngine(
     }
 
     private fun isFileSearchIntent(q: String): Boolean {
-        val triggers = listOf("find", "show", "search", "open", "pdf", "photo", "video", "music", "apk", "zip", "file", "doc", "bill", "خوج", "খোঁজ", "দেখাও")
+        val triggers = listOf("find", "show", "search", "open", "pdf", "photo", "video", "music", "apk", "zip", "file", "doc", "bill", "খোঁজ", "দেখাও")
         return triggers.any { q.contains(it) }
     }
 
@@ -264,7 +260,7 @@ class AiAssistantEngine(
             "in", "on", "of", "from", "photos", "photo", "videos", "video", "music",
             "documents", "document", "please", "open", "get", "zip", "apk", "recent"
         )
-        val keywords = q.split(Regex("\s+")).filter { it.length >= 2 && it !in stopWords }
+        val keywords = q.split(Regex("\\s+")).filter { it.length >= 2 && it !in stopWords }
 
         val indexedMatches = dao.getAllIndexedFiles().filter { entry ->
             val hay = "${entry.fileName} ${entry.extractedText}".lowercase()
@@ -288,38 +284,41 @@ class AiAssistantEngine(
         return (indexedMatches + fsMatches).distinctBy { it.absolutePath }.take(15)
     }
 
-    private fun callGeminiApi(apiKey: String, userPrompt: String): String? = runCatching {
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey")
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            setRequestProperty("Content-Type", "application/json")
-            connectTimeout = 10000
-            readTimeout = 15000
-            doOutput = true
-        }
-        val body = JSONObject().apply {
-            put("contents", JSONArray().put(
-                JSONObject().put("parts", JSONArray().put(
-                    JSONObject().put(
-                        "text",
-                        "You are SmartFiles AI, a concise, helpful mobile file manager assistant. Reply clearly in the user's language (English or Bangla).
-User: $userPrompt"
-                    )
+    private fun callGeminiApi(apiKey: String, userPrompt: String): String? {
+        return try {
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("Content-Type", "application/json")
+                connectTimeout = 10000
+                readTimeout = 15000
+                doOutput = true
+            }
+            val body = JSONObject().apply {
+                put("contents", JSONArray().put(
+                    JSONObject().put("parts", JSONArray().put(
+                        JSONObject().put(
+                            "text",
+                            "You are SmartFiles AI, a concise, helpful mobile file manager assistant. Reply clearly in the user's language (English or Bangla).\nUser: $userPrompt"
+                        )
+                    ))
                 ))
-            ))
+            }
+            conn.outputStream.use { it.write(body.toString().toByteArray()) }
+            if (conn.responseCode in 200..299) {
+                val responseStr = conn.inputStream.bufferedReader().readText()
+                val json = JSONObject(responseStr)
+                json.getJSONArray("candidates")
+                    .getJSONObject(0)
+                    .getJSONObject("content")
+                    .getJSONArray("parts")
+                    .getJSONObject(0)
+                    .getString("text")
+            } else null
+        } catch (_: Exception) {
+            null
         }
-        conn.outputStream.use { it.write(body.toString().toByteArray()) }
-        if (conn.responseCode in 200..299) {
-            val responseStr = conn.inputStream.bufferedReader().readText()
-            val json = JSONObject(responseStr)
-            json.getJSONArray("candidates")
-                .getJSONObject(0)
-                .getJSONObject("content")
-                .getJSONArray("parts")
-                .getJSONObject(0)
-                .getString("text")
-        } else null
-    }.getOrNull()
+    }
 
     private fun isProtected(file: File, lockedPaths: Set<String>): Boolean {
         val path = file.absolutePath
