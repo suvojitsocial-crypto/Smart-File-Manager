@@ -12,8 +12,8 @@ android {
         applicationId = "com.smartfiles.ai"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "2.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -39,6 +39,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.14"
@@ -60,14 +61,14 @@ dependencies {
     implementation("androidx.fragment:fragment-ktx:1.8.2")
     implementation("androidx.documentfile:documentfile:1.0.1")
 
-    // Jetpack Compose UI
+    // Jetpack Compose UI (AMOLED Dark Mode)
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    // Room Local Database (Face Links, Recycle Bin, Locks, Sort Undo, AI Index)
+    // Room Local Database
     val roomVersion = "2.6.1"
     implementation("androidx.room:room-runtime:$roomVersion")
     implementation("androidx.room:room-ktx:$roomVersion")
@@ -84,7 +85,7 @@ dependencies {
     // Biometric Authentication
     implementation("androidx.biometric:biometric:1.1.0")
 
-    // Image Loading
+    // Image & Thumbnail Loading
     implementation("io.coil-kt:coil-compose:2.6.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")

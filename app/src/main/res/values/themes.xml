@@ -1,5 +1,7 @@
 <resources>
-    <style name="Theme.SmartFilesAI" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:statusBarColor">#FF4F46E5</item>
+    <style name="Theme.SmartFilesAI" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#FF000000</item>
+        <item name="android:navigationBarColor">#FF000000</item>
+        <item name="android:windowBackground">#FF000000</item>
     </style>
 </resources>

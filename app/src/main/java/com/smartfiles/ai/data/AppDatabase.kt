@@ -8,7 +8,7 @@ data class PersonEntity(
     @PrimaryKey(autoGenerate = true) val personId: Long = 0,
     val displayName: String,
     val coverFacePath: String,
-    val embeddingCsv: String // Normalized feature vector stored as CSV
+    val embeddingCsv: String
 )
 
 @Entity(
@@ -69,15 +69,22 @@ data class AiFileIndexEntity(
 data class NetworkProfileEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
-    val protocol: String, // SMB, FTP, SFTP, WEBDAV, GDRIVE, ONEDRIVE, DROPBOX
+    val protocol: String,
     val host: String,
     val port: Int,
     val username: String
 )
 
+@Entity(tableName = "favourite_folders")
+data class FavouriteFolderEntity(
+    @PrimaryKey val folderPath: String,
+    val label: String,
+    val addedAt: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface SmartFilesDao {
-    // Persons & Zero-Duplication Group Links
+    // Persons & Group Photo Links
     @Query("SELECT * FROM persons ORDER BY displayName ASC")
     suspend fun getAllPersons(): List<PersonEntity>
 
@@ -92,12 +99,6 @@ interface SmartFilesDao {
 
     @Query("SELECT DISTINCT filePath FROM photo_person_links WHERE personId = :personId")
     suspend fun getPhotoPathsForPerson(personId: Long): List<String>
-
-    @Query("SELECT * FROM photo_person_links WHERE filePath = :filePath")
-    suspend fun getLinksForPhoto(filePath: String): List<PhotoPersonLinkEntity>
-
-    @Query("SELECT COUNT(*) FROM photo_person_links WHERE filePath = :filePath")
-    suspend fun countPeopleInPhoto(filePath: String): Int
 
     @Query("SELECT COUNT(*) FROM photo_person_links WHERE personId = :personId")
     suspend fun countPhotosForPerson(personId: Long): Int
@@ -131,7 +132,7 @@ interface SmartFilesDao {
     @Query("DELETE FROM locked_folders WHERE folderPath = :path")
     suspend fun unlockFolderPermanently(path: String)
 
-    // One-Click Smart Sort Undo History
+    // Smart Sort Undo History
     @Insert
     suspend fun insertSortHistory(items: List<SortHistoryEntity>)
 
@@ -151,7 +152,7 @@ interface SmartFilesDao {
     @Query("SELECT * FROM ai_file_index")
     suspend fun getAllIndexedFiles(): List<AiFileIndexEntity>
 
-    // Network & Cloud Storage Profiles
+    // Network Profiles
     @Query("SELECT * FROM network_profiles ORDER BY id DESC")
     suspend fun getNetworkProfiles(): List<NetworkProfileEntity>
 
@@ -160,6 +161,19 @@ interface SmartFilesDao {
 
     @Delete
     suspend fun deleteNetworkProfile(profile: NetworkProfileEntity)
+
+    // Favourites
+    @Query("SELECT * FROM favourite_folders ORDER BY addedAt ASC")
+    suspend fun getFavourites(): List<FavouriteFolderEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun addFavourite(fav: FavouriteFolderEntity)
+
+    @Query("DELETE FROM favourite_folders WHERE folderPath = :path")
+    suspend fun removeFavourite(path: String)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM favourite_folders WHERE folderPath = :path)")
+    suspend fun isFavourite(path: String): Boolean
 }
 
 @Database(
@@ -170,9 +184,10 @@ interface SmartFilesDao {
         LockedFolderEntity::class,
         SortHistoryEntity::class,
         AiFileIndexEntity::class,
-        NetworkProfileEntity::class
+        NetworkProfileEntity::class,
+        FavouriteFolderEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -188,7 +203,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "smartfiles_ai.db"
-                ).build().also { INSTANCE = it }
+                ).fallbackToDestructiveMigration().build().also { INSTANCE = it }
             }
         }
     }

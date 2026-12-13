@@ -27,12 +27,8 @@ class SecurityVault(private val context: Context) {
         get() = File(context.filesDir, ".vault").apply { mkdirs() }
 
     init {
-        if (!prefs.contains("master_pin_hash")) {
-            setMasterPin("1234")
-        }
-        if (!prefs.contains("recovery_key")) {
-            generateAndSaveRecoveryKey()
-        }
+        if (!prefs.contains("master_pin_hash")) setMasterPin("1234")
+        if (!prefs.contains("recovery_key")) generateAndSaveRecoveryKey()
     }
 
     fun hashSecret(secret: String): String {
@@ -44,15 +40,8 @@ class SecurityVault(private val context: Context) {
         prefs.edit().putString("master_pin_hash", hashSecret(pin)).apply()
     }
 
-    fun verifyMasterPin(pin: String): Boolean {
-        return prefs.getString("master_pin_hash", "") == hashSecret(pin)
-    }
-
-    fun setRecoveryEmail(email: String) {
-        prefs.edit().putString("recovery_email", email.trim()).apply()
-    }
-
-    fun getRecoveryEmail(): String = prefs.getString("recovery_email", "") ?: ""
+    fun verifyMasterPin(pin: String): Boolean =
+        prefs.getString("master_pin_hash", "") == hashSecret(pin)
 
     fun getRecoveryKey(): String = prefs.getString("recovery_key", "") ?: generateAndSaveRecoveryKey()
 
@@ -68,9 +57,7 @@ class SecurityVault(private val context: Context) {
         return if (enteredKey.trim().lowercase() == saved && newPin.length >= 4) {
             setMasterPin(newPin)
             true
-        } else {
-            false
-        }
+        } else false
     }
 
     private fun deriveAesKey(): SecretKeySpec {
@@ -79,7 +66,6 @@ class SecurityVault(private val context: Context) {
         return SecretKeySpec(keyBytes, "AES")
     }
 
-    /** Encrypts a file into the Private Vault using AES-256-GCM and removes original */
     fun moveToEncryptedVault(sourceFile: File): Boolean {
         if (!sourceFile.exists() || !sourceFile.isFile) return false
         return try {
@@ -101,7 +87,6 @@ class SecurityVault(private val context: Context) {
         }
     }
 
-    /** Decrypts a vault file back to destination directory */
     fun exportFromVault(vaultFile: File, targetDir: File): File? {
         if (!vaultFile.exists()) return null
         return try {
@@ -112,9 +97,7 @@ class SecurityVault(private val context: Context) {
             cipher.init(Cipher.DECRYPT_MODE, deriveAesKey(), GCMParameterSpec(128, iv))
             val decrypted = cipher.doFinal(cipherText)
 
-            val originalName = vaultFile.name
-                .substringAfter("_")
-                .removeSuffix(".sfvault")
+            val originalName = vaultFile.name.substringAfter("_").removeSuffix(".sfvault")
             targetDir.mkdirs()
             val outFile = File(targetDir, originalName)
             outFile.writeBytes(decrypted)
@@ -125,10 +108,9 @@ class SecurityVault(private val context: Context) {
         }
     }
 
-    fun listVaultFiles(): List<File> {
-        return vaultDir.listFiles()?.filter { it.name.endsWith(".sfvault") }?.sortedByDescending { it.lastModified() }
+    fun listVaultFiles(): List<File> =
+        vaultDir.listFiles()?.filter { it.name.endsWith(".sfvault") }?.sortedByDescending { it.lastModified() }
             ?: emptyList()
-    }
 
     fun canUseBiometrics(): Boolean {
         val manager = BiometricManager.from(context)
@@ -147,13 +129,8 @@ class SecurityVault(private val context: Context) {
             activity,
             executor,
             object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    onSuccess()
-                }
-
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    onError(errString.toString())
-                }
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onSuccess()
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = onError(errString.toString())
             }
         )
         val info = BiometricPrompt.PromptInfo.Builder()

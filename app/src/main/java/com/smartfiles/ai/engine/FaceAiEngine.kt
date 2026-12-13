@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Environment
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
@@ -44,12 +45,7 @@ class FaceAiEngine(
     private val facesCacheDir: File
         get() = File(context.filesDir, "face_thumbs").apply { mkdirs() }
 
-    /**
-     * Scans device photos (DCIM, Pictures, Download) excluding locked/hidden folders.
-     * For group photos containing multiple faces, creates zero-duplication relational links
-     * in `photo_person_links` so the same photo appears inside every detected person's folder.
-     */
-    suspend fun scanDevicePhotos(maxPhotos: Int = 80): ScanProgress {
+    suspend fun scanDevicePhotos(maxPhotos: Int = 100): ScanProgress {
         val lockedPaths = dao.getLockedFolders().map { it.folderPath }.toSet()
         val roots = listOf(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM),
@@ -79,11 +75,7 @@ class FaceAiEngine(
             try {
                 val inputImage = InputImage.fromBitmap(bitmap, 0)
                 val detectedFaces = faceDetector.process(inputImage).await()
-
-                // Also index OCR text in background for AI Chat Box search
-                val ocrText = runCatching {
-                    textRecognizer.process(inputImage).await().text
-                }.getOrDefault("")
+                val ocrText = runCatching { textRecognizer.process(inputImage).await().text }.getOrDefault("")
 
                 dao.upsertAiIndex(
                     AiFileIndexEntity(
@@ -99,11 +91,11 @@ class FaceAiEngine(
                 val matchedPersonIdsInThisPhoto = mutableSetOf<Long>()
                 for (face in detectedFaces) {
                     val crop = cropFace(bitmap, face.boundingBox) ?: continue
-                    val vector = computeFaceSignature(crop)
+                    val vector = computeSignature(crop)
                     facesFound++
 
                     var bestPerson: PersonEntity? = null
-                    var bestScore = 0.84f // Cosine similarity clustering threshold
+                    var bestScore = 0.84f
 
                     for (person in existingPersons) {
                         val centroid = parseVector(person.embeddingCsv)
@@ -132,7 +124,6 @@ class FaceAiEngine(
                         insertedId
                     }
 
-                    // Link this photo to the person (zero physical file copy!)
                     if (matchedPersonIdsInThisPhoto.add(personId)) {
                         dao.insertPhotoLink(
                             PhotoPersonLinkEntity(
@@ -144,7 +135,6 @@ class FaceAiEngine(
                     }
                 }
             } catch (_: Exception) {
-                // Skip unreadable image
             } finally {
                 bitmap.recycle()
             }
@@ -153,7 +143,68 @@ class FaceAiEngine(
         return ScanProgress(scanned, facesFound, existingPersons.size)
     }
 
-    /** Find all photos containing ALL selected people (e.g., group photos of Person A + Person B) */
+    /**
+     * Find visually similar photos AND same-person photos from an uploaded image URI!
+     */
+    suspend fun findSimilarPhotosFromUri(uri: Uri, maxResults: Int = 15): List<File> {
+        val refBitmap = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream)
+            }
+        }.getOrNull() ?: return emptyList()
+
+        val lockedPaths = dao.getLockedFolders().map { it.folderPath }.toSet()
+        val matchedFiles = linkedSetOf<File>()
+
+        // 1. Face Match if faces exist in uploaded photo
+        runCatching {
+            val faces = faceDetector.process(InputImage.fromBitmap(refBitmap, 0)).await()
+            val persons = dao.getAllPersons()
+            for (face in faces) {
+                val crop = cropFace(refBitmap, face.boundingBox) ?: continue
+                val vec = computeSignature(crop)
+                for (p in persons) {
+                    if (cosineSimilarity(vec, parseVector(p.embeddingCsv)) > 0.82f) {
+                        dao.getPhotoPathsForPerson(p.personId)
+                            .map { File(it) }
+                            .filter { it.exists() && lockedPaths.none { lp -> it.absolutePath.startsWith(lp) } }
+                            .forEach { matchedFiles.add(it) }
+                    }
+                }
+            }
+        }
+
+        // 2. Visual color + structural similarity across device photos
+        val refSig = computeVisualColorSignature(refBitmap)
+        refBitmap.recycle()
+
+        val roots = listOf(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM),
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        ).filter { it.exists() }
+
+        val scored = mutableListOf<Pair<File, Float>>()
+        for (root in roots) {
+            root.walkTopDown()
+                .maxDepth(3)
+                .onEnter { dir -> !dir.name.startsWith(".") && dir.absolutePath !in lockedPaths }
+                .filter { it.isFile && it.extension.lowercase() in setOf("jpg", "jpeg", "png", "webp") }
+                .take(120)
+                .forEach { candidate ->
+                    val bmp = decodeSampledBitmap(candidate, 128) ?: return@forEach
+                    val sim = cosineSimilarity(refSig, computeVisualColorSignature(bmp))
+                    bmp.recycle()
+                    if (sim > 0.80f) {
+                        scored.add(candidate to sim)
+                    }
+                }
+        }
+
+        scored.sortedByDescending { it.second }.take(maxResults).forEach { matchedFiles.add(it.first) }
+        return matchedFiles.take(maxResults)
+    }
+
     suspend fun searchPhotosByPeople(personIds: Set<Long>): List<String> {
         if (personIds.isEmpty()) return emptyList()
         var intersection: Set<String>? = null
@@ -169,13 +220,8 @@ class FaceAiEngine(
         BitmapFactory.decodeFile(file.absolutePath, opts)
         if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
         var sample = 1
-        while (opts.outWidth / sample > maxDim || opts.outHeight / sample > maxDim) {
-            sample *= 2
-        }
-        return BitmapFactory.decodeFile(
-            file.absolutePath,
-            BitmapFactory.Options().apply { inSampleSize = sample }
-        )
+        while (opts.outWidth / sample > maxDim || opts.outHeight / sample > maxDim) sample *= 2
+        return BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
     }
 
     private fun cropFace(src: Bitmap, box: Rect): Bitmap? {
@@ -189,12 +235,8 @@ class FaceAiEngine(
         return Bitmap.createBitmap(src, left, top, width, height)
     }
 
-    /**
-     * Lightweight on-device 64-dim normalized luminance+chroma face descriptor.
-     * Can be swapped with MobileFaceNet TFLite model for higher accuracy.
-     */
-    private fun computeFaceSignature(faceBitmap: Bitmap): FloatArray {
-        val scaled = Bitmap.createScaledBitmap(faceBitmap, 8, 8, true)
+    private fun computeSignature(bmp: Bitmap): FloatArray {
+        val scaled = Bitmap.createScaledBitmap(bmp, 8, 8, true)
         val vec = FloatArray(64)
         var norm = 0f
         for (y in 0 until 8) {
@@ -211,9 +253,27 @@ class FaceAiEngine(
         return vec
     }
 
-    private fun parseVector(csv: String): FloatArray {
-        return csv.split(",").mapNotNull { it.toFloatOrNull() }.toFloatArray()
+    private fun computeVisualColorSignature(bmp: Bitmap): FloatArray {
+        val scaled = Bitmap.createScaledBitmap(bmp, 16, 16, true)
+        val vec = FloatArray(48) // 16-bin R + 16-bin G + 16-bin B normalized histogram
+        for (y in 0 until 16) {
+            for (x in 0 until 16) {
+                val p = scaled.getPixel(x, y)
+                vec[(Color.red(p) / 16).coerceIn(0, 15)] += 1f
+                vec[16 + (Color.green(p) / 16).coerceIn(0, 15)] += 1f
+                vec[32 + (Color.blue(p) / 16).coerceIn(0, 15)] += 1f
+            }
+        }
+        scaled.recycle()
+        var norm = 0f
+        for (v in vec) norm += v * v
+        val denom = max(1e-6f, sqrt(norm))
+        for (i in vec.indices) vec[i] /= denom
+        return vec
     }
+
+    private fun parseVector(csv: String): FloatArray =
+        csv.split(",").mapNotNull { it.toFloatOrNull() }.toFloatArray()
 
     private fun cosineSimilarity(a: FloatArray, b: FloatArray): Float {
         if (a.size != b.size || a.isEmpty()) return 0f
